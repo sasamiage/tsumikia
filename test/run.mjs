@@ -1,0 +1,8 @@
+// 試験をまとめて並列に走らせる: node test/run.mjs [名前の一部] [項目の一部]
+import { build } from 'esbuild'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url))), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tsut-'));
+const files = fs.readdirSync(root + '/test').filter((f) => /^t_.*\.ts$/.test(f) && (!process.argv[2] || f.includes(process.argv[2])));
+await build({ entryPoints: files.map((f) => root + '/test/' + f), bundle: true, format: 'cjs', platform: 'node', outdir: tmp, outExtension: { '.js': '.cjs' }, logLevel: 'error', sourcemap: 'inline', define: { __VERSION__: '"test"' } });
+const q = [...files], N = Math.max(1, Math.min(3, os.cpus().length - 1)); let bad = 0; const t0 = Date.now();
+await Promise.all(Array.from({ length: N }, async () => { while (q.length) { const f = q.shift(); await new Promise((ok) => { let out = ''; const c = spawn(process.execPath, ['--enable-source-maps', tmp + '/' + f.replace('.ts', '.cjs'), ...(process.argv[3] ? [process.argv[3]] : [])], { cwd: root }); const t = setTimeout(() => { out += '\n時間切れ(300秒)'; c.kill(); }, 300000); c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (out += d)); c.on('close', (code) => { clearTimeout(t); if (code) bad++; console.log(`---- ${f} ${code ? '失敗' : '成功'}\n${out.trim().slice(-9000)}`); ok(); }); }); } }));
+fs.rmSync(tmp, { recursive: true }); console.log(`${files.length - bad}/${files.length} 本が成功 (${((Date.now() - t0) / 1000).toFixed(1)}秒)`); process.exit(bad ? 1 : 0);
